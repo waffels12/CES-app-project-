@@ -1448,7 +1448,7 @@ async function initializeStravaIntegration() {
     setStravaControls(status.configured, status.connected);
     if (!status.configured) {
       $("#strava-status").textContent = "Server credentials not configured";
-      $("#strava-sync-status").textContent = "Add your Strava app credentials to .env, then run the OpenPace Node server.";
+      $("#strava-sync-status").textContent = "Add STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET to the server environment before connecting.";
       return;
     }
     if (!status.connected) {

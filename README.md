@@ -6,8 +6,8 @@ OpenPace is a free route, workout, and activity app.
 
 Open [OpenPace](https://waffels12.github.io/CES-app-project-/). Install it from the browser:
 
-- **iPhone/iPad:** Safari → Share → Add to Home Screen.
-- **Android:** Chrome → Install App, or menu → Install app.
+- - **iPhone/iPad:** Safari > Share > Add to Home Screen.
+- **Android:** Chrome > Install App, or menu > Install app.
 
 Workout settings and route logs are saved in your browser.
 
