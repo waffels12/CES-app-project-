@@ -1210,19 +1210,21 @@ function samplePolyline(points, spacingM) {
   return samples;
 }
 
-function getStravaActivityGrid(activityCoords, referenceLatitude) {
+function getStravaActivityGrid(activityTracks, referenceLatitude) {
   const cellSizeM = 50;
   const longitudeScale = 111320 * Math.cos(referenceLatitude * Math.PI / 180);
   const cells = new Map();
-  samplePolyline(activityCoords, 20).forEach(([lat, lon]) => {
-    const x = lon * longitudeScale;
-    const y = lat * 111320;
-    const cellX = Math.floor(x / cellSizeM);
-    const cellY = Math.floor(y / cellSizeM);
-    const key = `${cellX}:${cellY}`;
-    const points = cells.get(key) || [];
-    points.push([x, y]);
-    cells.set(key, points);
+  activityTracks.forEach(track => {
+    samplePolyline(track, 20).forEach(([lat, lon]) => {
+      const x = lon * longitudeScale;
+      const y = lat * 111320;
+      const cellX = Math.floor(x / cellSizeM);
+      const cellY = Math.floor(y / cellSizeM);
+      const key = `${cellX}:${cellY}`;
+      const points = cells.get(key) || [];
+      points.push([x, y]);
+      cells.set(key, points);
+    });
   });
   return { cellSizeM, cells, longitudeScale };
 }
@@ -1262,6 +1264,157 @@ function isCompatibleStravaActivity(route, activity) {
     return ["ride", "gravelride", "ebikeride", "virtualride"].includes(sportType);
   }
   return ["ride", "mountainbikeride", "gravelride", "ebikeride"].includes(sportType);
+}
+
+function getXmlElements(parent, localName) {
+  return Array.from(parent.getElementsByTagNameNS("*", localName));
+}
+
+function readGpsCoordinate(element, latitudeName, longitudeName) {
+  const latitudeText = latitudeName === "lat"
+    ? element.getAttribute("lat")
+    : getXmlElements(element, latitudeName)[0]?.textContent;
+  const longitudeText = longitudeName === "lon"
+    ? element.getAttribute("lon")
+    : getXmlElements(element, longitudeName)[0]?.textContent;
+  if (!latitudeText?.trim() || !longitudeText?.trim()) return null;
+  const latitude = Number(latitudeText);
+  const longitude = Number(longitudeText);
+  const coordinate = [latitude, longitude];
+  return isValidRouteGeometry([coordinate, coordinate]) ? coordinate : null;
+}
+
+function parseActivityTrackFile(contents, extension) {
+  if (/<!DOCTYPE/i.test(contents)) throw new Error("XML document types are not supported.");
+  const document = new DOMParser().parseFromString(contents, "application/xml");
+  if (Array.from(document.getElementsByTagName("*")).some(element => element.localName === "parsererror")) {
+    throw new Error("The activity file is not valid XML.");
+  }
+
+  const gpxSegments = getXmlElements(document, "trkseg");
+  const tracks = extension === "gpx"
+    ? (gpxSegments.length ? gpxSegments : getXmlElements(document, "rte")).map(segment =>
+      getXmlElements(segment, gpxSegments.length ? "trkpt" : "rtept")
+        .map(point => readGpsCoordinate(point, "lat", "lon"))
+        .filter(Boolean))
+    : getXmlElements(document, "Track").map(track =>
+      getXmlElements(track, "Trackpoint")
+        .map(point => {
+          const position = getXmlElements(point, "Position")[0];
+          return position ? readGpsCoordinate(position, "LatitudeDegrees", "LongitudeDegrees") : null;
+        })
+        .filter(Boolean));
+  const validTracks = tracks.filter(track => track.length > 1);
+  const pointCount = validTracks.reduce((count, track) => count + track.length, 0);
+  if (pointCount < 2) throw new Error("No GPS track points were found. Export a GPS-based activity as GPX or TCX.");
+  if (pointCount > 250000) throw new Error("The activity has too many GPS points to import safely.");
+  const sampleCount = validTracks.reduce((count, track) =>
+    count + 1 + track.slice(1).reduce((samples, point, index) =>
+      samples + Math.ceil(distanceMeters(track[index], point) / 20), 0), 0);
+  if (sampleCount > 500000) throw new Error("The activity track is too large to match safely.");
+  return validTracks;
+}
+
+async function hashActivityFile(contents) {
+  if (!window.crypto?.subtle) throw new Error("Secure file deduplication requires OpenPace over HTTPS.");
+  const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(contents));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+let activityStoreQueue = Promise.resolve();
+function queueActivityStoreUpdate(task) {
+  const queued = activityStoreQueue.then(task, task);
+  activityStoreQueue = queued.catch(() => {});
+  return queued;
+}
+
+async function importActivityFiles(files, activityType) {
+  if (!["Run", "Road", "MTB"].includes(activityType)) throw new Error("Choose an activity type.");
+  if (routeGeometryLoadPromise) await routeGeometryLoadPromise;
+
+  const countsValue = safeGet("openpace_heat_counts", {});
+  const counts = countsValue && typeof countsValue === "object" && !Array.isArray(countsValue)
+    ? { ...countsValue }
+    : {};
+  const importedHashes = new Set(Array.isArray(counts.importedActivityHashes)
+    ? counts.importedActivityHashes.map(String)
+    : []);
+  const routeAdds = new Map();
+  const errors = [];
+  let importedCount = 0;
+  let duplicateCount = 0;
+  const sportType = activityType === "Run" ? "run" : activityType === "MTB" ? "mountainbikeride" : "ride";
+
+  for (const file of files) {
+    try {
+      const extension = file.name.split(".").pop().toLowerCase();
+      if (!["gpx", "tcx"].includes(extension)) throw new Error("Choose a GPX or TCX activity file.");
+      if (file.size > 20 * 1024 * 1024) throw new Error("The file is larger than the 20 MB import limit.");
+      const contents = await file.text();
+      const hash = await hashActivityFile(contents);
+      if (importedHashes.has(hash)) {
+        duplicateCount++;
+        continue;
+      }
+
+      const tracks = parseActivityTrackFile(contents, extension);
+      const coordinates = tracks.flat();
+      const bounds = getActivityBounds(coordinates);
+      const referenceLatitude = (bounds.minLat + bounds.maxLat) / 2;
+      const grid = getStravaActivityGrid(tracks, referenceLatitude);
+      const activity = { sportType };
+      routes
+        .filter(route => route.mapCoords && isCompatibleStravaActivity(route, activity))
+        .forEach(route => {
+          if (getRouteCoverage(route, coordinates, bounds, grid) >= stravaRouteCoverageThreshold) {
+            routeAdds.set(route.id, (routeAdds.get(route.id) || 0) + 1);
+          }
+        });
+      importedHashes.add(hash);
+      importedCount++;
+    } catch (error) {
+      errors.push(`${file.name}: ${error.message}`);
+    }
+  }
+
+  if (!importedCount && errors.length) throw new Error(errors[0]);
+  if (!importedCount) {
+    return duplicateCount
+      ? `Skipped ${duplicateCount} already imported file${duplicateCount === 1 ? "" : "s"}.`
+      : "Choose one or more GPX or TCX activity files.";
+  }
+
+  let addedLogs = 0;
+  routeAdds.forEach((amount, routeId) => {
+    const storedCount = Number.isFinite(counts[routeId]) ? counts[routeId] : 0;
+    counts[routeId] = storedCount + amount;
+    addedLogs += amount;
+  });
+  counts.importedActivityHashes = [...importedHashes].slice(-10000);
+  const loggedCountValue = safeGet("openpace_logged_count", 0);
+  const loggedCount = Number.isFinite(loggedCountValue) ? loggedCountValue : 0;
+  try {
+    localStorage.setItem("openpace_heat_counts", JSON.stringify(counts));
+    localStorage.setItem("openpace_logged_count", JSON.stringify(loggedCount + addedLogs));
+  } catch (error) {
+    console.error("Could not save imported activity logs", error);
+    throw new Error("Could not save imported activity logs in this browser.");
+  }
+
+  routeAdds.forEach((amount, routeId) => {
+    const route = routes.find(item => item.id === routeId);
+    if (route) route.heatCount += amount;
+  });
+  if (addedLogs) {
+    renderMapLayers();
+    renderRouteCards();
+    const selectedRoute = routes.find(route => route.id === selectedRouteId);
+    if (selectedRoute) $("#route-detail").innerHTML = renderRouteDetail(selectedRoute);
+  }
+  const summary = `Imported ${importedCount} activity file${importedCount === 1 ? "" : "s"}; logged ${addedLogs} matching route${addedLogs === 1 ? "" : "s"}.`;
+  const duplicateMessage = duplicateCount ? ` Skipped ${duplicateCount} duplicate file${duplicateCount === 1 ? "" : "s"}.` : "";
+  const errorMessage = errors.length ? ` ${errors.length} file${errors.length === 1 ? " was" : "s were"} skipped: ${errors[0]}` : "";
+  return `${summary}${duplicateMessage}${errorMessage}`;
 }
 
 function setStravaControls(configured, connected) {
@@ -1339,7 +1492,7 @@ async function performStravaSync(quiet) {
     newActivityCount++;
     const activityBounds = getActivityBounds(activityCoords);
     const referenceLatitude = (activityBounds.minLat + activityBounds.maxLat) / 2;
-    const grid = getStravaActivityGrid(activityCoords, referenceLatitude);
+    const grid = getStravaActivityGrid([activityCoords], referenceLatitude);
     compatibleRoutes.forEach(route => {
       if (getRouteCoverage(route, activityCoords, activityBounds, grid) >= stravaRouteCoverageThreshold) {
         routeAdds.set(route.id, (routeAdds.get(route.id) || 0) + 1);
@@ -1391,7 +1544,7 @@ function syncStravaActivities(quiet = false) {
   $("#strava-sync").disabled = true;
   $("#strava-sync").textContent = "Syncing…";
   $("#strava-sync-status").textContent = "Checking recent Strava activities against mapped routes…";
-  stravaSyncPromise = performStravaSync(quiet)
+  stravaSyncPromise = queueActivityStoreUpdate(() => performStravaSync(quiet))
     .catch(error => {
       console.error("Could not sync Strava activities", error);
       $("#strava-sync-status").textContent = error.message;
@@ -1410,6 +1563,28 @@ async function initializeStravaIntegration() {
   const connectButton = $("#strava-connect");
   connectButton.addEventListener("click", () => {
     window.location.assign("/api/strava/connect");
+  });
+  $("#import-activity").addEventListener("click", () => $("#activity-files").click());
+  $("#activity-files").addEventListener("change", async event => {
+    const input = event.currentTarget;
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    const button = $("#import-activity");
+    button.disabled = true;
+    $("#strava-sync-status").textContent = "Matching activity files locally…";
+    try {
+      const message = await queueActivityStoreUpdate(() =>
+        importActivityFiles(files, $("#activity-import-type").value));
+      $("#strava-sync-status").textContent = message;
+      if (message.includes("logged ")) showToast(message);
+    } catch (error) {
+      console.error("Could not import activity files", error);
+      $("#strava-sync-status").textContent = error.message;
+      showToast(error.message);
+    } finally {
+      input.value = "";
+      button.disabled = false;
+    }
   });
   $("#strava-sync").addEventListener("click", () => syncStravaActivities());
   $("#strava-disconnect").addEventListener("click", async () => {
@@ -1463,8 +1638,8 @@ async function initializeStravaIntegration() {
   } catch (error) {
     console.info("Strava sync is unavailable:", error.message);
     setStravaControls(false, false);
-    $("#strava-status").textContent = "Strava server unavailable";
-    $("#strava-sync-status").innerHTML = 'GitHub Pages cannot host Strava OAuth. <a href="https://render.com/deploy?repo=https://github.com/waffels12/CES-app-project-" target="_blank" rel="noopener noreferrer">Deploy the secure Strava server</a>, then use that site address.';
+    $("#strava-status").textContent = "Automatic sync unavailable";
+    $("#strava-sync-status").textContent = "Automatic sync needs a Strava developer app (subscription required) and a server. Export a GPX or TCX activity and import it below; no API key is needed.";
   }
 }
 

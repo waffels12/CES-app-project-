@@ -100,6 +100,19 @@
                 </div>
               </div>
               <p id="strava-sync-status">Auto-checks while open. A route logs when at least 80% matches within 60 m.</p>
+              <div class="activity-import">
+                <div class="activity-import-controls">
+                  <label for="activity-import-type">Activity</label>
+                  <select id="activity-import-type">
+                    <option value="Run">Running</option>
+                    <option value="Road">Road cycling</option>
+                    <option value="MTB">Mountain biking</option>
+                  </select>
+                  <button id="import-activity" class="button secondary" type="button">Import GPX/TCX</button>
+                  <input id="activity-files" class="hidden" type="file" accept=".gpx,.tcx,application/gpx+xml,application/xml,text/xml" multiple>
+                </div>
+                <p class="activity-import-help">Export an activity from Strava first. Files are matched on this device and are not uploaded.</p>
+              </div>
             </section>
             <div id="route-card-list" class="route-card-list"></div>
           </div>
