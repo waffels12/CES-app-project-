@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-512.png">
+  <link rel="apple-touch-icon" href="icon-512.png">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="OpenPace">
+  <title>OpenPace</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=9">
+  <script src="vendor/leaflet/leaflet.js?v=9"></script>
+  <link rel="stylesheet" href="styles.css?v=16">
+</head>
+<body>
+  <header class="topbar">
+    <button class="wordmark" type="button" data-tab="routes" aria-label="OpenPace home">
+      <img class="brand-logo" src="assets/openpace-logo.png" alt="">
+      <span>OpenPace</span>
+    </button>
+    <nav class="tabs" aria-label="Primary navigation">
+      <button class="tab active" type="button" data-tab="routes">Routes</button>
+      <button class="tab" type="button" data-tab="training">Train Anywhere</button>
+      <button class="tab" type="button" data-tab="benefits">Why This Helps</button>
+    </nav>
+    <button id="install-app" class="button secondary install-app-button" type="button">Install App</button>
+  </header>
+
+  <main>
+    <section id="routes-view" class="view active" aria-labelledby="routes-tab">
+      <div class="route-controls">
+        <div class="filter-group" aria-label="Activity filter">
+          <span class="filter-label">Activity</span>
+          <button class="pill active" type="button" data-filter="activity" data-value="All">All</button>
+          <button class="pill" type="button" data-filter="activity" data-value="Run">Run</button>
+          <button class="pill" type="button" data-filter="activity" data-value="Road">Road</button>
+          <button class="pill" type="button" data-filter="activity" data-value="MTB">MTB</button>
+        </div>
+        <div class="filter-group" aria-label="Difficulty filter">
+          <span class="filter-label">Difficulty</span>
+          <button class="pill active" type="button" data-filter="difficulty" data-value="All">All</button>
+          <button class="pill" type="button" data-filter="difficulty" data-value="Easy">Easy</button>
+          <button class="pill" type="button" data-filter="difficulty" data-value="Moderate">Moderate</button>
+          <button class="pill" type="button" data-filter="difficulty" data-value="Hard">Hard</button>
+        </div>
+        <label class="heat-toggle">
+          <span>Ride heatmap</span>
+          <input id="heat-toggle" type="checkbox" checked>
+          <span class="toggle-track" aria-hidden="true"></span>
+        </label>
+        <div class="route-actions">
+          <button id="near-me" class="button secondary" type="button">Near Me</button>
+          <button id="reset-view" class="button secondary" type="button">Reset View</button>
+          <button id="suggest-route" class="button primary" type="button">+ Suggest Route</button>
+        </div>
+      </div>
+
+      <div class="routes-layout">
+        <div class="map-shell">
+          <div id="map"></div>
+          <div id="map-status" class="map-status" role="status" aria-live="polite">
+            <span class="map-status-spinner" aria-hidden="true"></span>
+            <span id="map-status-text">Loading map tiles and verified route geometry</span>
+          </div>
+          <div id="heat-legend" class="map-legend" role="img" aria-label="Ride frequency heatmap based on routes logged on this device; brighter orange indicates more logs">
+            <span class="map-legend-title">Ride frequency</span>
+            <span class="map-legend-gradient"></span>
+            <span class="map-legend-labels"><span>Fewer logs</span><span>More</span></span>
+            <span class="map-legend-note">Your logs on this device</span>
+          </div>
+          <div id="pin-banner" class="pin-banner hidden" role="status">
+            <span>Click the map to set the route start point</span>
+            <button id="cancel-pin" type="button">Cancel</button>
+          </div>
+        </div>
+        <aside class="routes-sidebar">
+          <div id="sidebar-list">
+            <div class="sidebar-heading">
+              <div>
+                <p class="eyebrow">California</p>
+                <h2>Mapped Routes</h2>
+              </div>
+              <span id="route-count" class="route-count"></span>
+            </div>
+            <section class="strava-panel" aria-label="Strava activity sync">
+              <div class="strava-panel-heading">
+                <div>
+                  <strong>Strava sync</strong>
+                  <span id="strava-status" role="status" aria-live="polite">Checking connection…</span>
+                </div>
+                <div class="strava-actions">
+                  <button id="strava-connect" class="button secondary" type="button">Connect Strava</button>
+                  <button id="strava-sync" class="button primary hidden" type="button">Sync now</button>
+                  <button id="strava-disconnect" class="strava-disconnect hidden" type="button">Disconnect</button>
+                </div>
+              </div>
+              <p id="strava-sync-status">Auto-checks while open. A route logs when at least 80% matches within 60 m.</p>
+            </section>
+            <div id="route-card-list" class="route-card-list"></div>
+          </div>
+          <section id="route-detail" class="route-detail hidden" aria-live="polite"></section>
+        </aside>
+      </div>
+    </section>
+
+    <section id="training-view" class="view" aria-labelledby="training-tab">
+      <section id="training-onboarding" class="training-onboarding hidden" aria-labelledby="onboarding-title">
+        <form id="training-form" class="onboarding-card">
+          <div class="onboarding-heading">
+            <p class="eyebrow">A workout that fits you</p>
+            <h1 id="onboarding-title">Let’s make a plan for today.</h1>
+            <p>Answer a few quick questions and we’ll shape a simple session around your goals, experience, space, and time.</p>
+          </div>
+          <div class="onboarding-grid">
+            <label>
+              What would you like to do?
+              <select name="goal" required>
+                <option value="Indoor No-Gym Backup">Build strength / move indoors</option>
+                <option value="Pre-Route Warmup">Warm up before a route</option>
+                <option value="Post-Route Mobility & Recovery">Recover and improve mobility</option>
+              </select>
+            </label>
+            <label>
+              What activity do you enjoy most?
+              <select name="focus" required>
+                <option value="Full Body">General fitness</option>
+                <option value="Runner Legs & Core">Running</option>
+                <option value="Road Bike Posture & Hips">Road cycling</option>
+                <option value="MTB Balance & Upper Body">Mountain biking</option>
+              </select>
+            </label>
+            <label>
+              What experience level feels right?
+              <select name="level" required>
+                <option value="beginner">I’m just getting started</option>
+                <option value="steady">I’m active sometimes</option>
+                <option value="advanced">I’m active most weeks</option>
+              </select>
+            </label>
+            <label>
+              What kind of movement works for you today?
+              <select name="space" required>
+                <option value="Small Room (6x6 ft)">Standing, in a small space</option>
+                <option value="Seated / Low-Impact">Seated or low-impact</option>
+              </select>
+            </label>
+            <label>
+              How much time do you have?
+              <select name="duration" required>
+                <option value="5">About 5 minutes</option>
+                <option value="15">About 15 minutes</option>
+                <option value="25">About 25 minutes</option>
+              </select>
+            </label>
+          </div>
+          <div class="onboarding-actions">
+            <span>Your answers stay in this browser.</span>
+            <div class="onboarding-buttons">
+              <button id="cancel-training-edit" class="button secondary hidden" type="button">Cancel</button>
+              <button class="button primary" type="submit">Build my workout</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <div id="training-content" class="hidden">
+        <div class="training-header">
+          <div>
+            <p class="eyebrow">Personal consistency</p>
+            <h1>Train Anywhere</h1>
+          </div>
+          <div class="consistency-row">
+            <div class="consistency-badge"><strong id="days-active">0</strong><span>Days Active</span></div>
+            <div class="segmented" aria-label="Training view">
+              <button class="segment active" type="button" data-training-view="quick">Quick Workouts</button>
+              <button class="segment" type="button" data-training-view="plans">4-Week Starter Plans</button>
+            </div>
+            <button id="edit-training-profile" class="button secondary" type="button">Edit workout</button>
+          </div>
+        </div>
+
+        <div id="quick-workouts" class="training-panel">
+        <div class="selector-grid">
+          <div class="selector-row" data-selector="goal">
+            <span class="selector-label">Goal</span>
+            <button class="pill active" type="button" data-value="Indoor No-Gym Backup">Indoor No-Gym Backup</button>
+            <button class="pill" type="button" data-value="Pre-Route Warmup">Pre-Route Warmup</button>
+            <button class="pill" type="button" data-value="Post-Route Mobility & Recovery">Post-Route Mobility &amp; Recovery</button>
+          </div>
+          <div class="selector-row" data-selector="focus">
+            <span class="selector-label">Focus</span>
+            <button class="pill active" type="button" data-value="Full Body">Full Body</button>
+            <button class="pill" type="button" data-value="Runner Legs & Core">Runner Legs &amp; Core</button>
+            <button class="pill" type="button" data-value="Road Bike Posture & Hips">Road Bike Posture &amp; Hips</button>
+            <button class="pill" type="button" data-value="MTB Balance & Upper Body">MTB Balance &amp; Upper Body</button>
+          </div>
+          <div class="selector-row" data-selector="space">
+            <span class="selector-label">Space</span>
+            <button class="pill active" type="button" data-value="Small Room (6x6 ft)">Small Room (6x6 ft)</button>
+            <button class="pill" type="button" data-value="Seated / Low-Impact">Seated / Low-Impact</button>
+          </div>
+          <div class="selector-row" data-selector="duration">
+            <span class="selector-label">Duration</span>
+            <button class="pill active" type="button" data-value="5">5 min</button>
+            <button class="pill" type="button" data-value="15">15 min</button>
+            <button class="pill" type="button" data-value="25">25 min</button>
+          </div>
+        </div>
+        <div class="workout-layout">
+          <section class="exercise-list-card">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Your session</p>
+                <h2 id="workout-title">Full Body Flow</h2>
+                <p id="workout-summary" class="workout-summary"></p>
+              </div>
+              <span id="exercise-count"></span>
+            </div>
+            <ol id="exercise-list" class="exercise-list"></ol>
+          </section>
+          <section class="timer-card">
+            <p class="eyebrow">Countdown</p>
+            <h3 id="current-exercise">Exercise</h3>
+            <p id="session-remaining" class="session-remaining">05:00 session time left</p>
+            <div class="timer-ring"><span id="timer-display">00:30</span></div>
+            <div class="progress-track"><div id="timer-progress" class="progress-fill"></div></div>
+            <div class="timer-controls">
+              <button id="timer-play" class="button primary" type="button">Play</button>
+              <button id="timer-pause" class="button secondary" type="button">Pause</button>
+              <button id="timer-reset" class="button secondary" type="button">Reset</button>
+              <button id="timer-next" class="button secondary" type="button">Next Exercise</button>
+            </div>
+            <button id="complete-session" class="button complete" type="button">Complete Session</button>
+          </section>
+        </div>
+        </div>
+
+        <div id="starter-plans" class="training-panel hidden">
+          <div class="plan-toolbar">
+            <div id="plan-pills" class="plan-pills" aria-label="Starter plan"></div>
+            <div class="plan-actions">
+              <button id="find-easy-route" class="button secondary" type="button">Find an Easy Route →</button>
+              <button id="open-warmup" class="button secondary" type="button">Open Warmup →</button>
+            </div>
+          </div>
+          <div class="plan-progress-head">
+            <span id="plan-progress-label">0 of 12 sessions completed</span>
+            <div class="progress-track large"><div id="plan-progress" class="progress-fill"></div></div>
+          </div>
+          <div id="plan-weeks" class="plan-weeks"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benefits-view" class="view" aria-labelledby="benefits-tab">
+      <div class="editorial">
+        <header class="editorial-header">
+          <p class="eyebrow">Why consistent movement matters</p>
+          <h1>Free tools can help close the activity gap.</h1>
+          <p>OpenPace combines route discovery, beginner structure, and low-barrier movement—without equipment, subscriptions, or a perfect gym schedule.</p>
+        </header>
+
+        <div class="benefit-grid">
+          <article class="benefit-card">
+            <div class="benefit-number">01</div>
+            <h2>Immediate &amp; long-term health gains</h2>
+            <p>CDC research shows that a single moderate-to-vigorous session can improve sleep, lower anxiety, and reduce blood pressure. Regular activity toward 150 minutes per week—or 60 minutes daily for youth—supports lower long-term risk of heart disease, type 2 diabetes, depression, and at least eight cancers.</p>
+          </article>
+          <article class="benefit-card">
+            <div class="benefit-number">02</div>
+            <h2>Outdoor routes reduce stress</h2>
+            <p>Stanford University and Molecular Psychiatry research found that walking in natural settings decreases activity in stress-related brain regions, including the amygdala, and reduces negative rumination compared with urban-only walking.</p>
+          </article>
+          <article class="benefit-card benefit-card-wide">
+            <div class="benefit-number">03</div>
+            <h2>Closing the activity &amp; access gap</h2>
+            <div class="stat-grid">
+              <div class="stat"><strong>17.6%</strong><span>California youth ages 6–17 meet the 60-minute guideline</span></div>
+              <div class="stat"><strong>25%</strong><span>U.S. high schoolers meet the daily guideline</span></div>
+              <div class="stat"><strong>44% vs. 36%</strong><span>Exercise among California youth near parks, per UCLA</span></div>
+              <div class="stat"><strong>101 vs. 74 min</strong><span>Weekly walking among adults who feel safe and connected in their neighborhood</span></div>
+            </div>
+          </article>
+          <article class="benefit-card">
+            <div class="benefit-number">04</div>
+            <h2>Removing barriers to consistency</h2>
+            <p>CDC guidance emphasizes activity-friendly walking and biking routes that are easier to navigate. Trust for Public Land ParkScore data shows lower-income California neighborhoods often have 50%–63% less nearby park space. Free route discovery, structured beginner plans, and indoor backups keep movement accessible to anyone.</p>
+          </article>
+        </div>
+
+        <footer class="sources">
+          <h2>Research &amp; Sources</h2>
+          <ul>
+            <li><a href="https://www.cdc.gov/physical-activity-basics/benefits/index.html" target="_blank" rel="noopener noreferrer">CDC: Benefits of Physical Activity</a></li>
+            <li><a href="https://www.cdc.gov/yrbs/youth-health-in-focus/physical-activity.html" target="_blank" rel="noopener noreferrer">CDC: Youth Risk Behavior Surveillance System (Physical Activity)</a></li>
+            <li><a href="https://www.cdc.gov/physical-activity/features/designing-activity-friendly-communities.html" target="_blank" rel="noopener noreferrer">CDC: Designing Activity-Friendly Communities</a></li>
+            <li><a href="https://news.stanford.edu/stories/2015/06/hiking-mental-health-063015" target="_blank" rel="noopener noreferrer">Stanford Report: Walking in Nature &amp; Mental Health</a></li>
+            <li><a href="https://lifestylemedicine.stanford.edu/a-one-hour-walk-in-nature-decreases-activity-in-the-stress-related-regions-of-the-brain/" target="_blank" rel="noopener noreferrer">Stanford Lifestyle Medicine: One-Hour Walk in Nature &amp; Brain Stress</a></li>
+            <li><a href="https://www.uclahealth.org/news/release/in-california-2-in-3-kids-fail-to-meet-exercise-standards-according-to-ucla-study" target="_blank" rel="noopener noreferrer">UCLA Health / Center for Health Policy Research: California Exercise &amp; Park Access Study</a></li>
+            <li><a href="https://www.americashealthrankings.org/explore/measures/physical_activity_children_overall/CA" target="_blank" rel="noopener noreferrer">America's Health Rankings (NSCH Data): Physical Activity – Children in California</a></li>
+            <li><a href="https://www.tpl.org/parkscore" target="_blank" rel="noopener noreferrer">Trust for Public Land: ParkScore Equity Reports</a></li>
+          </ul>
+        </footer>
+        <footer class="creator-credit">
+          <span>Created by Nathan Otte</span>
+          <a href="https://strava.app.link/NKLtczjWL8b" target="_blank" rel="noopener noreferrer">Strava ↗</a>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <div id="suggest-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="suggest-modal-title">
+    <form id="suggest-form" class="modal">
+      <div class="modal-heading">
+        <div><p class="eyebrow">Community route</p><h2 id="suggest-modal-title">Suggest a route</h2></div>
+        <button id="close-modal" class="icon-button" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <p class="route-form-note full">Choose two points on the map. The route and distance will be matched to mapped streets and paths.</p>
+        <label>Route Name<input name="name" required maxlength="60"></label>
+        <label>Activity<select name="activity"><option>Run</option><option>Road</option><option>MTB</option></select></label>
+        <label>Difficulty<select name="difficulty"><option>Easy</option><option>Moderate</option><option>Hard</option></select></label>
+        <label>Estimated Elevation Gain (ft)<input name="elevation" type="number" min="0" step="10" value="0"></label>
+        <label>Surface<select name="surface"><option>Paved</option><option>Gravel</option><option>Singletrack</option><option>Mixed</option></select></label>
+        <label class="full">Safety / Access Tip<textarea name="tip" required maxlength="180"></textarea></label>
+      </div>
+      <div class="modal-actions">
+        <button id="save-route" class="button secondary" type="submit">Save to My Map</button>
+        <button id="submit-route" class="button primary modal-submit" type="submit">Save &amp; Submit to OpenPace</button>
+      </div>
+    </form>
+  </div>
+  <div id="install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+    <section class="modal install-modal">
+      <div class="modal-heading">
+        <div><p class="eyebrow">Install OpenPace</p><h2 id="install-modal-title">Add the app to your home screen</h2></div>
+        <button id="close-install-modal" class="icon-button" type="button" aria-label="Close install instructions">×</button>
+      </div>
+      <div class="install-instructions">
+        <p><strong>iPhone / iPad (Safari)</strong><span>Tap the Share icon → “Add to Home Screen” → “Add”.</span></p>
+        <p><strong>Android (Chrome)</strong><span>Tap the menu (⋮) → “Install app” or “Add to Home screen”.</span></p>
+      </div>
+    </section>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="waymarked-routes.js?v=16"></script>
+  <script src="app.js?v=16"></script>
+  <script>
+    window.addEventListener("load", () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+          .then(registration => registration.update())
+          .catch(() => {});
+      }
+    });
+  </script>
+</body>
+</html>
