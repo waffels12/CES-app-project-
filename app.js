@@ -1464,7 +1464,7 @@ async function initializeStravaIntegration() {
     console.info("Strava sync is unavailable:", error.message);
     setStravaControls(false, false);
     $("#strava-status").textContent = "Strava server unavailable";
-    $("#strava-sync-status").textContent = "Strava needs the OpenPace Node server for secure OAuth; GitHub Pages alone cannot host its callback.";
+    $("#strava-sync-status").innerHTML = 'GitHub Pages cannot host Strava OAuth. <a href="https://render.com/deploy?repo=https://github.com/waffels12/CES-app-project-" target="_blank" rel="noopener noreferrer">Deploy the secure Strava server</a>, then use that site address.';
   }
 }
 

@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const root = __dirname;
 const port = Number(process.env.PORT) || 8081;
-const appOrigin = new URL(process.env.APP_ORIGIN || `http://localhost:${port}`).origin;
+const appOrigin = new URL(process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || `http://localhost:${port}`).origin;
 const redirectUri = process.env.STRAVA_REDIRECT_URI || `${appOrigin}/api/strava/callback`;
 const clientId = process.env.STRAVA_CLIENT_ID || "";
 const clientSecret = process.env.STRAVA_CLIENT_SECRET || "";
